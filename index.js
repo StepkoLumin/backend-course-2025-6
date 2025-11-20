@@ -2,6 +2,10 @@ const fs = require('fs');
 const path = require('path');
 const { program } = require('commander');
 const express = require('express');
+const multer = require('multer');
+const swaggerUi = require('swagger-ui-express');
+const swaggerJsdoc = require('swagger-jsdoc');
+
 const app = express();
 
 // 1. Налаштування Commander для аргументів [cite: 38-40]
@@ -13,7 +17,34 @@ program
 program.parse(process.argv);
 const options = program.opts();
 
-const multer = require('multer');
+// 2. Перевірка та створення папки кешу [cite: 41]
+// (Переміщено вгору, щоб multer міг бачити cacheDir)
+const cacheDir = path.resolve(options.cache);
+if (!fs.existsSync(cacheDir)) {
+  console.log(`Creating cache directory at: ${cacheDir}`);
+  fs.mkdirSync(cacheDir, { recursive: true });
+}
+
+// Налаштування Swagger [cite: 91]
+const swaggerOptions = {
+  definition: {
+    openapi: '3.0.0',
+    info: {
+      title: 'Inventory API',
+      version: '1.0.0',
+      description: 'Lab 6 Inventory Service API',
+    },
+    servers: [
+      {
+        url: `http://${options.host}:${options.port}`,
+      },
+    ],
+  },
+  apis: [__filename], // Читаємо документацію з цього ж файлу
+};
+
+const swaggerDocs = swaggerJsdoc(swaggerOptions);
+app.use('/docs', swaggerUi.serve, swaggerUi.setup(swaggerDocs));
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true })); // Для x-www-form-urlencoded
@@ -32,13 +63,6 @@ const upload = multer({ storage: storage });
 // "База даних" у пам'яті
 let inventoryList = [];
 
-// 2. Перевірка та створення папки кешу [cite: 41]
-const cacheDir = path.resolve(options.cache);
-if (!fs.existsSync(cacheDir)) {
-  console.log(`Creating cache directory at: ${cacheDir}`);
-  fs.mkdirSync(cacheDir, { recursive: true });
-}
-
 // --- HTML Forms [cite: 60-65] ---
 app.get('/RegisterForm.html', (req, res) => {
   res.sendFile(path.join(__dirname, 'RegisterForm.html'));
@@ -48,7 +72,33 @@ app.get('/SearchForm.html', (req, res) => {
   res.sendFile(path.join(__dirname, 'SearchForm.html'));
 });
 
-// --- POST /register  ---
+/**
+ * @swagger
+ * /register:
+ * post:
+ * summary: Register a new inventory item
+ * description: Uploads a photo and creates a new inventory record.
+ * requestBody:
+ * required: true
+ * content:
+ * multipart/form-data:
+ * schema:
+ * type: object
+ * properties:
+ * inventory_name:
+ * type: string
+ * description:
+ * type: string
+ * photo:
+ * type: string
+ * format: binary
+ * responses:
+ * 201:
+ * description: Created
+ * 400:
+ * description: Bad Request (missing name)
+ */
+// --- POST /register [cite: 48] ---
 app.post('/register', upload.single('photo'), (req, res) => {
   const { inventory_name, description } = req.body;
   
@@ -67,7 +117,22 @@ app.post('/register', upload.single('photo'), (req, res) => {
   res.status(201).send('Created'); // [cite: 80]
 });
 
-// --- GET /inventory  ---
+/**
+ * @swagger
+ * /inventory:
+ * get:
+ * summary: Get all inventory items
+ * responses:
+ * 200:
+ * description: List of inventory items
+ * content:
+ * application/json:
+ * schema:
+ * type: array
+ * items:
+ * type: object
+ */
+// --- GET /inventory [cite: 48] ---
 app.get('/inventory', (req, res) => {
   // Повертаємо JSON з посиланням на зображення
   const result = inventoryList.map(item => ({
@@ -77,7 +142,24 @@ app.get('/inventory', (req, res) => {
   res.json(result);
 });
 
-// --- GET /inventory/:id  ---
+/**
+ * @swagger
+ * /inventory/{id}:
+ * get:
+ * summary: Get specific inventory item by ID
+ * parameters:
+ * - in: path
+ * name: id
+ * required: true
+ * schema:
+ * type: string
+ * responses:
+ * 200:
+ * description: Item details
+ * 404:
+ * description: Not found
+ */
+// --- GET /inventory/:id [cite: 48] ---
 app.get('/inventory/:id', (req, res) => {
   const item = inventoryList.find(i => i.id === req.params.id);
   if (!item) return res.status(404).send('Not found');
@@ -88,7 +170,29 @@ app.get('/inventory/:id', (req, res) => {
   });
 });
 
-// --- GET /inventory/:id/photo  ---
+/**
+ * @swagger
+ * /inventory/{id}/photo:
+ * get:
+ * summary: Get photo of the inventory item
+ * parameters:
+ * - in: path
+ * name: id
+ * required: true
+ * schema:
+ * type: string
+ * responses:
+ * 200:
+ * description: Image file
+ * content:
+ * image/jpeg:
+ * schema:
+ * type: string
+ * format: binary
+ * 404:
+ * description: Not found
+ */
+// --- GET /inventory/:id/photo [cite: 48] ---
 app.get('/inventory/:id/photo', (req, res) => {
   const item = inventoryList.find(i => i.id === req.params.id);
   if (!item || !item.photo) return res.status(404).send('Not found');
@@ -102,7 +206,34 @@ app.get('/inventory/:id/photo', (req, res) => {
   }
 });
 
-// --- PUT /inventory/:id  ---
+/**
+ * @swagger
+ * /inventory/{id}:
+ * put:
+ * summary: Update inventory item name or description
+ * parameters:
+ * - in: path
+ * name: id
+ * required: true
+ * schema:
+ * type: string
+ * requestBody:
+ * content:
+ * application/json:
+ * schema:
+ * type: object
+ * properties:
+ * name:
+ * type: string
+ * description:
+ * type: string
+ * responses:
+ * 200:
+ * description: Updated
+ * 404:
+ * description: Not found
+ */
+// --- PUT /inventory/:id [cite: 48] ---
 app.put('/inventory/:id', (req, res) => {
   const item = inventoryList.find(i => i.id === req.params.id);
   if (!item) return res.status(404).send('Not found');
@@ -114,6 +245,32 @@ app.put('/inventory/:id', (req, res) => {
   res.send('Updated');
 });
 
+/**
+ * @swagger
+ * /inventory/{id}/photo:
+ * put:
+ * summary: Update photo of the inventory item
+ * parameters:
+ * - in: path
+ * name: id
+ * required: true
+ * schema:
+ * type: string
+ * requestBody:
+ * content:
+ * multipart/form-data:
+ * schema:
+ * type: object
+ * properties:
+ * photo:
+ * type: string
+ * format: binary
+ * responses:
+ * 200:
+ * description: Photo updated
+ * 404:
+ * description: Not found
+ */
 // --- PUT /inventory/:id/photo [cite: 52] ---
 app.put('/inventory/:id/photo', upload.single('photo'), (req, res) => {
   const item = inventoryList.find(i => i.id === req.params.id);
@@ -128,6 +285,23 @@ app.put('/inventory/:id/photo', upload.single('photo'), (req, res) => {
   }
 });
 
+/**
+ * @swagger
+ * /inventory/{id}:
+ * delete:
+ * summary: Delete an inventory item
+ * parameters:
+ * - in: path
+ * name: id
+ * required: true
+ * schema:
+ * type: string
+ * responses:
+ * 200:
+ * description: Deleted
+ * 404:
+ * description: Not found
+ */
 // --- DELETE /inventory/:id [cite: 57] ---
 app.delete('/inventory/:id', (req, res) => {
   const index = inventoryList.findIndex(i => i.id === req.params.id);
@@ -137,6 +311,27 @@ app.delete('/inventory/:id', (req, res) => {
   res.send('Deleted');
 });
 
+/**
+ * @swagger
+ * /search:
+ * post:
+ * summary: Search for an item by ID
+ * requestBody:
+ * content:
+ * application/x-www-form-urlencoded:
+ * schema:
+ * type: object
+ * properties:
+ * id:
+ * type: string
+ * has_photo:
+ * type: string
+ * responses:
+ * 200:
+ * description: Found item
+ * 404:
+ * description: Not Found
+ */
 // --- POST /search [cite: 69-78] ---
 app.post('/search', (req, res) => {
   const { id, has_photo } = req.body; // x-www-form-urlencoded
@@ -158,13 +353,12 @@ app.post('/search', (req, res) => {
 
 // Обробка 405 Method Not Allowed (спрощена глобальна) [cite: 79]
 app.all('*', (req, res) => {
-    // Якщо ми дійшли сюди і шлях існує в інших методах - це 405, інакше 404.
-    // Для простоти в рамках лаби повернемо 404, але якщо треба строго:
     res.status(404).send('Not Found or Method Not Allowed');
 });
 
 // Запуск сервера [cite: 43]
 app.listen(options.port, options.host, () => {
   console.log(`Server is running at http://${options.host}:${options.port}`);
+  console.log(`Swagger Docs available at http://${options.host}:${options.port}/docs`);
   console.log(`Cache directory: ${cacheDir}`);
 });
